@@ -1,0 +1,46 @@
+name: Stage verified Ultra Tuition 1.0.4 installer
+on:
+  push:
+    branches: [release-transfer/1.0.4]
+permissions:
+  contents: write
+concurrency: stage-ultratuition-1.0.4
+jobs:
+  transfer:
+    if: github.repository == 'GodlyGamer/ultra-tuition-releases' && github.ref == 'refs/heads/release-transfer/1.0.4'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify and transfer the release artifact
+        env:
+          TRANSFER: ${{ secrets.UT104_ARTIFACT_TRANSFER }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'Verifying a single release artifact'
+          name="$(jq -er .name <<< "$TRANSFER")"
+          url="$(jq -er .url <<< "$TRANSFER")"
+          archive_hash="$(jq -er .archiveHash <<< "$TRANSFER")"
+          expected_hash="$(jq -er .assetHash <<< "$TRANSFER")"
+          expected_size="$(jq -er .assetSize <<< "$TRANSFER")"
+          case "$name" in
+            UltraTuition-1.0.4-arm64-public.dmg|UltraTuition-1.0.4-x64-public-setup.exe) ;;
+            *) exit 1;;
+          esac
+          [[ "$url" =~ ^https://[a-z0-9]+[.]blob[.]core[.]windows[.]net/ ]]
+          [[ "$archive_hash" =~ ^[a-f0-9]{64}$ && "$expected_hash" =~ ^[a-f0-9]{64}$ && "$expected_size" =~ ^[0-9]+$ ]]
+          work="$(mktemp -d)"
+          cd "$work"
+          if ! curl --fail --silent --proto '=https' --max-time 180 "$url" --output artifact.zip; then
+            echo 'Artifact download failed'
+            exit 1
+          fi
+          printf '%s  artifact.zip\n' "$archive_hash" | sha256sum --check
+          [[ "$(unzip -Z1 artifact.zip)" == "$name" ]]
+          unzip -p artifact.zip "$name" > "$name"
+          printf '%s  %s\n' "$expected_hash" "$name" | sha256sum --check
+          [[ "$(stat -c%s "$name")" == "$expected_size" ]]
+          [[ "$(gh release view v1.0.4 -R "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" == true ]]
+          gh release upload v1.0.4 "$name" -R "$GITHUB_REPOSITORY"
+          echo "Staged $name, SHA-256 $expected_hash, $expected_size bytes"
