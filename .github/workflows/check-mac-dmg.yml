@@ -1,0 +1,38 @@
+name: Verify Ultra Tuition disk image tools
+on:
+  push:
+    branches: [check/mac-dmg-1229]
+
+permissions: {}
+
+jobs:
+  verify:
+    if: github.repository == 'GodlyGamer/ultra-tuition-releases' && github.event.repository.private == false && github.actor == 'GodlyGamer'
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - name: Check Apple Silicon and packaging tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -m
+          [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == ARM64 && "$(uname -m)" == arm64 ]] || exit 1
+          command -v codesign
+          command -v hdiutil
+      - name: Round-trip the public release README through a DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir input mounted
+          curl -q --fail --silent --show-error --max-time 30 \
+            https://raw.githubusercontent.com/GodlyGamer/ultra-tuition-releases/dec6200501ce0ec612ce4cc9dcb3111ca1f5fc12/README.md \
+            -o input/README.md
+          [[ "$(git hash-object --no-filters input/README.md)" == 5f600a899c46071d94241f2bd949a782f6e01b3a ]] || exit 1
+          hdiutil create -fs HFS+ -format UDZO -volname "Ultra Tuition Check" -srcfolder input check.dmg
+          hdiutil verify check.dmg
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$PWD/mounted" check.dmg
+          trap 'hdiutil detach "$PWD/mounted"' EXIT
+          cmp input/README.md mounted/README.md
+          echo "Verified public README after mounting the disk image."
